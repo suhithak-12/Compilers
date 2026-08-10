@@ -1,573 +1,825 @@
-# k0 — Kotlin Subset Compiler
+# ⚙️ K0 Compiler — Kotlin Subset Compiler
 
-> A from-scratch compiler frontend for **K0**, a statically-typed subset of Kotlin, built for CSE 423 Compilers at New Mexico Tech. Implements a complete lexer, parser, semantic analyzer, type checker, and three-address intermediate code generator with zero grammar conflicts.
+A compiler implementation for **K0**, a statically typed subset of the Kotlin programming language.
 
----
+Built in C using **Flex** and **Bison**, this project implements the major stages of a compiler frontend and intermediate-code generator, including lexical analysis, parsing, automatic semicolon insertion, symbol-table construction, semantic analysis, type checking, and three-address code generation.
 
-## Table of Contents
-
-- [Overview](#overview)
-- [Language Features](#language-features)
-- [Project Structure](#project-structure)
-- [Architecture](#architecture)
-- [Building](#building)
-- [Usage](#usage)
-- [Grammar Design](#grammar-design)
-- [Automatic Semicolon Insertion](#automatic-semicolon-insertion)
-- [Symbol Tables](#symbol-tables)
-- [Type System](#type-system)
-- [Semantic Analysis](#semantic-analysis)
-- [Intermediate Code Generation](#intermediate-code-generation)
-- [Token Reference](#token-reference)
-- [Known Limitations](#known-limitations)
-- [Example Output](#example-output)
+The project was developed incrementally as part of **CSE 423 — Compilers**.
 
 ---
 
-## Overview
+## 🚀 Overview
 
-K0 ("Kay Zero") is a tiny but non-trivial subset of Kotlin — roughly the features you'd cover in a CS1 course. Every valid K0 program is also a valid Kotlin program. The compiler accepts `.kt` source files and produces a printed parse tree, symbol tables, type-checked semantic analysis, and three-address intermediate code in `.ic` files.
+The K0 compiler accepts Kotlin-style `.kt` source files and processes them through a traditional compiler pipeline:
 
-The parser is built with **Bison (LALR(1))** and the lexer with **Flex**, connected by a custom Automatic Semicolon Insertion (ASI) layer that mirrors Kotlin's newline-sensitive grammar rules. The final grammar has **0 shift/reduce conflicts and 0 reduce/reduce conflicts**.
+```text
+Kotlin Source (.kt)
+        │
+        ▼
+┌───────────────────┐
+│ Lexical Analysis  │
+│      Flex         │
+└─────────┬─────────┘
+          │
+          ▼
+┌───────────────────┐
+│ Automatic         │
+│ Semicolon         │
+│ Insertion (ASI)   │
+└─────────┬─────────┘
+          │
+          ▼
+┌───────────────────┐
+│ Syntax Analysis   │
+│      Bison        │
+└─────────┬─────────┘
+          │
+          ▼
+┌───────────────────┐
+│ Parse Tree / AST  │
+└─────────┬─────────┘
+          │
+          ▼
+┌───────────────────┐
+│ Symbol Tables     │
+│ + Name Resolution │
+└─────────┬─────────┘
+          │
+          ▼
+┌───────────────────┐
+│ Type & Semantic   │
+│ Checking          │
+└─────────┬─────────┘
+          │
+          ▼
+┌───────────────────┐
+│ Three-Address     │
+│ Code Generation   │
+└─────────┬─────────┘
+          │
+          ▼
+ Intermediate Code
+       (.ic)
+```
+
+The final compiler implementation is located in **`hw6/`**.
 
 ---
 
-## Language Features
+## ✨ Features
 
-### Types
-| Syntax | Example |
-|--------|---------|
-| Primitive | `Int`, `Double`, `Boolean`, `String`, `Char`, `Long`, `Float`, `Byte`, `Short` |
-| Nullable | `Int?`, `String?` |
-| Generic | `Array<Int>`, `Array<String>`, `Array<Int>?` |
-| Nested generic | `Array<Array<Int>>`, `Map<String, Int>` |
+The compiler implements several major components normally found in a compiler frontend.
 
-### Declarations
+### Lexical Analysis
+
+The lexer is implemented with **Flex** and recognizes Kotlin/K0 tokens including:
+
+* Identifiers
+* Keywords
+* Integer literals
+* Floating-point literals
+* String literals
+* Character literals
+* Boolean literals
+* Null literals
+* Arithmetic operators
+* Logical operators
+* Comparison operators
+* Assignment operators
+* Delimiters and punctuation
+* Comments
+
+Token metadata tracks information such as source text, filename, line number, and literal values.
+
+---
+
+### Parsing
+
+Syntax analysis is implemented using **Bison** with an LALR grammar.
+
+The parser builds a tree representation of the source program that is passed into later compiler stages.
+
+Supported syntax includes constructs such as:
+
 ```kotlin
-val x: Int = 10          // immutable
-var y = 20               // mutable, inferred
-const val MAX = 100      // compile-time constant
-var arr: Array<Int>      // generic type annotation
+val x: Int = 10
+var y = 20
+
+fun add(x: Int, y: Int): Int {
+    return x + y
+}
+
+if (x > 0) {
+    println(x)
+}
+
+while (x < 10) {
+    x++
+}
 ```
 
-### Functions
-```kotlin
-fun greet(name: String): String { ... }
-fun main() { ... }
-fun double(x: Int) = x * 2
-fun add(x: Int = 0, y: Int = 0): Int { ... }
-```
-
-### Control Flow
-```kotlin
-if (x > 0) { ... } else if (x < 0) { ... } else { ... }
-while (i > 0) { i-- }
-do { x++ } while (x < 10)
-for (i in 1..10) { ... }
-for (x: Int in arr) { ... }
-for (i in 0..<10) { ... }
-when (x) { 1 -> ... else -> ... }
-```
-
-### Operators
-| Category | Operators |
-|----------|-----------|
-| Arithmetic | `+` `-` `*` `/` `%` |
-| Assignment | `=` `+=` `-=` `*=` `/=` `%=` |
-| Comparison | `==` `!=` `<` `>` `<=` `>=` `===` `!==` |
-| Logical | `&&` `\|\|` `!` |
-| Unary prefix | `-` `+` `!` `++` `--` |
-| Postfix | `++` `--` |
-| Elvis / null-safe | `?:` `?.` |
-| Range | `..` `..<` |
-| Cast | `as` |
-| Member / call | `.` `?.` `::` `[]` `()` |
+The grammar also supports a larger collection of Kotlin-style expressions, declarations, function definitions, operators, control-flow structures, and type annotations.
 
 ---
 
-## Project Structure
+## ↩️ Automatic Semicolon Insertion
 
-Layout of the repo follows the usual pattern of labs (exercises to expand the compiler) paired with homeworks (more in-depth assignments):
+Kotlin does not require explicit semicolons at the end of most statements.
 
+To support this behavior, the compiler contains a custom **Automatic Semicolon Insertion (ASI)** layer between the lexer and parser.
+
+```text
+Flex Lexer
+    │
+    ▼
+Raw Tokens
+    │
+    ▼
+ASI
+    │
+    ├── examines newlines
+    ├── determines statement boundaries
+    └── inserts semicolons when appropriate
+    │
+    ▼
+Bison Parser
 ```
-Compilers/
-├── lab1 / hw1
-├── lab2 / hw2
-├── lab3 / hw3
-├── lab4 / hw4        ← grammar, parse tree, symbol tables
-├── lab5              ← type system
-├── lab6              ← symbol table printing
-├── lab7              ← type annotations in symbol tables
-├── lab9              ← standalone TAC practice
-└── hw5               ← type rules and correct semantics
-└── hw6               ← semantic analysis, type checking, codegen
+
+This allows K0 programs to maintain Kotlin-style newline-sensitive syntax without requiring explicit semicolons.
+
+---
+
+## 🌳 Parse Tree
+
+During parsing, the compiler constructs a tree representation of the program.
+
+The tree stores information used by later passes, including:
+
+* Grammar production
+* Child nodes
+* Token information
+* Source locations
+* Type information
+* Intermediate-code addresses
+
+The tree can be printed using the:
+
+```bash
+-tree
 ```
 
-Current submission (`hw6`) contains:
+option.
 
+For example:
+
+```bash
+./k0 -tree test_cases/hello.kt
 ```
+
+---
+
+## 📚 Symbol Tables
+
+After parsing, the compiler performs symbol-table construction and name resolution.
+
+Symbol tables track declarations such as:
+
+* Variables
+* Constants
+* Function parameters
+* Functions
+* Types
+* Scope information
+
+The implementation supports nested scopes and chained symbol lookup.
+
+The symbol-table pass is split into two major stages:
+
+```text
+buildsyms()
+    │
+    └── discovers declarations and builds scopes
+
+checksyms()
+    │
+    └── resolves identifier usage and validates symbols
+```
+
+Symbol tables can be displayed with:
+
+```bash
+./k0 -symtab test_cases/valid.kt
+```
+
+---
+
+## 🔎 Semantic Analysis
+
+The semantic-analysis passes detect errors that cannot be identified from grammar rules alone.
+
+Examples include:
+
+### Undeclared Identifiers
+
+```kotlin
+x = 10
+```
+
+when `x` has never been declared.
+
+### Redeclarations
+
+```kotlin
+val x = 10
+val x = 20
+```
+
+### Invalid Assignments
+
+```kotlin
+val x = 10
+x = 20
+```
+
+Assignments to immutable values can be rejected.
+
+### Invalid Types
+
+```kotlin
+var x: Int = "hello"
+```
+
+### Invalid Operators
+
+```kotlin
+true + false
+```
+
+The compiler reports semantic errors with source-file and line information where available.
+
+---
+
+## 🧠 Type System
+
+The project includes its own internal representation of K0 types.
+
+Supported type concepts include primitive types such as:
+
+```text
+Int
+Float
+Double
+Boolean
+String
+Char
+Long
+Byte
+Short
+```
+
+as well as constructs including:
+
+```kotlin
+Int?
+String?
+Array<Int>
+Array<String>
+```
+
+The type checker performs operations such as:
+
+* Assignment compatibility
+* Expression type inference
+* Arithmetic operand checking
+* Logical operand checking
+* Comparison checking
+* Mutability checking
+* Nullability checking
+* Function-body type analysis
+
+For example:
+
+```kotlin
+var x: Int = 10
+```
+
+is valid, while:
+
+```kotlin
+var x: Int = "hello"
+```
+
+produces a semantic type error.
+
+The implementation also includes limited numeric widening behavior such as:
+
+```text
+Int → Float
+```
+
+where supported by the type checker.
+
+---
+
+## 🧩 Three-Address Code Generation
+
+Programs that successfully pass semantic analysis are translated into **three-address intermediate code (TAC)**.
+
+The code generator traverses the parsed program and creates intermediate instructions for expressions and statements.
+
+Conceptually, an expression such as:
+
+```kotlin
+x = a + b * c
+```
+
+can be represented as:
+
+```text
+t1 = b * c
+t2 = a + t1
+x  = t2
+```
+
+This intermediate representation separates the frontend of the compiler from a potential future machine-code backend.
+
+Generated intermediate code is written to:
+
+```text
+.ic
+```
+
+files.
+
+---
+
+## 🧵 String Constants
+
+The code generator also maintains a string-constant region.
+
+String literals are collected during code generation, assigned offsets, and emitted into the intermediate representation.
+
+The implementation handles escaped characters and aligns string storage within the generated string region.
+
+---
+
+## 📁 Repository Structure
+
+The repository contains the compiler's development across multiple labs and homework assignments.
+
+```text
+CSE423-Compilers/
+│
+├── hw1/
+│   └── Early Kotlin and compiler exercises
+│
+├── hw2/
+│   └── Lexer development
+│
+├── hw3/
+│   └── Parser and parse-tree development
+│
+├── hw4/
+│   └── Grammar and symbol-table work
+│
+├── hw5/
+│   └── Type system and semantic analysis
+│
+├── hw6/
+│   └── Final compiler implementation
+│
+├── hw7/
+│
+├── lab1/
+├── lab2/
+├── lab3/
+├── Lab4/
+├── lab5/
+├── lab6/
+├── lab7/
+├── lab8/
+├── lab9/
+├── lab10/
+├── lab11/
+├── lab12/
+│   └── Incremental compiler exercises
+│
+├── Slides/
+│   └── Course/reference material
+│
+└── README.md
+```
+
+The most complete compiler implementation is contained in:
+
+```text
 hw6/
-├── k0gram.y         # Bison grammar + main() — LALR(1), 0 conflicts
-├── k0lex.l          # Flex lexer with debug_tokens guard
-├── asi.c            # Automatic Semicolon Insertion wrapper
-├── tree.c / tree.h  # Parse tree construction, printing; struct addr place field
-├── token.h          # Token struct (category, text, lineno, filename, ival, dval, sval)
-├── prodrule.h       # Production rule constants (R_* enums)
-├── symtab.c / .h    # Hash-table symbol tables with type and place fields
-├── symscan.c / .h   # Two-pass tree traversal: buildsyms() + checksyms()
-├── type.c / .h      # Type system: typeinfo structs, singletons, constructors
-├── typecheck.c / .h # Type, mutability, and nullability checking pass
-├── tac.c / .h       # Three-address code data structures and tacprint()
-├── codegen.c / .h   # TAC generation from parse tree, output_ic()
+```
+
+---
+
+## 📂 Final Compiler Structure
+
+```text
+hw6/
+│
+├── k0gram.y
+│   └── Bison grammar and compiler entry point
+│
+├── k0lex.l
+│   └── Flex lexical analyzer
+│
+├── asi.c
+│   └── Automatic Semicolon Insertion
+│
+├── tree.c
+├── tree.h
+│   └── Parse-tree representation and utilities
+│
+├── symtab.c
+├── symtab.h
+│   └── Symbol-table implementation
+│
+├── symscan.c
+├── symscan.h
+│   └── Symbol discovery and resolution
+│
+├── type.c
+├── type.h
+│   └── Internal K0 type representation
+│
+├── typecheck.c
+├── typecheck.h
+│   └── Semantic and type checking
+│
+├── tac.c
+├── tac.h
+│   └── Three-address-code representation
+│
+├── codegen.c
+├── codegen.h
+│   └── Intermediate-code generation
+│
+├── token.h
+│   └── Token representation
+│
+├── prodrule.h
+│   └── Grammar production constants
+│
 ├── Makefile
+│
 └── test_cases/
-    ├── Test_full_v2.kt    # Full-coverage test (38 functions)
+    ├── Test_full_v2.kt
     ├── hello.kt
     ├── valid.kt
     ├── errors.kt
-    └── err_*.kt           # Individual semantic error test cases
+    ├── err_arith.kt
+    ├── err_immut.kt
+    ├── err_logical.kt
+    ├── err_not.kt
+    ├── err_null.kt
+    ├── err_redecl.kt
+    └── err_type_decl.kt
 ```
 
 ---
 
-## Architecture
+## 🛠️ Technologies
 
-```
-Source file (.kt)
-      │
-      ▼
-┌─────────────┐
-│  k0lex.l    │  Flex lexer — tokenizes source, tracks line numbers,
-│  (Flex)     │  handles comments, string/char escapes, literal values.
-│             │  LEAF lines suppressed by default; enabled by -tree flag
-│             │  via the debug_tokens global (extern int debug_tokens).
-└──────┬──────┘
-       │  flex_yylex()  ← renamed so ASI can wrap it
-       ▼
-┌─────────────┐
-│   asi.c     │  Automatic Semicolon Insertion — intercepts NEWLINEs,
-│   (C)       │  emits SEMI tokens per Kotlin's ASI rules,
-└──────┬──────┘  suppresses SEMI before { and between } and while.
-       │  yylex()
-       ▼
-┌─────────────┐
-│  k0gram.y   │  Bison LALR(1) parser — builds parse tree via
-│  (Bison)    │  alloktree() / leafnode() calls in semantic actions.
-└──────┬──────┘  main() drives all subsequent passes.
-       │ parseroot (struct tree *)
-       ▼
-┌─────────────┐
-│  symscan.c  │  Pass 1 — buildsyms(): walks tree, populates per-scope
-│             │  hash-table symbol tables, infers types from annotations
-│             │  and literal initializers, assigns place (ADDR_NONE) stubs.
-│             │  Pass 2 — checksyms(): reports undeclared identifiers,
-│             │  annotates IDENT leaves with typeptr from symbol table.
-└──────┬──────┘
-       │
-       ▼
-┌─────────────┐
-│ typecheck.c │  Pass 3 — typecheck(): walks tree enforcing:
-│             │   • operator type compatibility (arithmetic needs numeric,
-│             │     logical needs bool, ! needs bool)
-│             │   • assignment type matching
-│             │   • mutability (val/const cannot be reassigned)
-│             │   • nullability (null → non-nullable is an error)
-│             │   • if/while conditions must be boolean
-│             │   • function call argument count
-└──────┬──────┘
-       │  (only if semantic_errors == 0)
-       ▼
-┌─────────────┐
-│  codegen.c  │  Pass 4 — codegen(): synthesizes .place (struct addr)
-│             │  on every expression node and builds a linked list of
-│             │  TAC instructions (struct instr linked list).
-│             │  output_ic() writes the .ic file to the current directory.
-└──────┬──────┘
-       │
-       ▼
-  foo.ic
-  (.string / .data / .code regions)
-```
+The compiler is implemented primarily with:
 
-### Token Flow
-
-Each token matched by the lexer calls `make_token()`, which:
-
-1. Populates the global `yytoken` struct (`category`, `text`, `lineno`, `filename`)
-2. Allocates a heap-owned copy for the parse tree leaf so nodes don't alias the overwritten global
-3. Calls `leafnode()` to wrap it in a `struct tree` node, initializing `stab = NULL`, `type = NULL`, `place = ADDR_NONE`
-4. Assigns it to `yylval.treeptr`
-5. Calls `printnode()` **only if** `debug_tokens == 1` (set exclusively by the `-tree` flag in `main()`)
-
-Integer and float literals store their parsed values in `leaf->ival` and `leaf->dval`. String literals are processed through `unescape_string()` to handle `\n`, `\t`, `\"`, `\\`, etc.
+| Technology        | Purpose                      |
+| ----------------- | ---------------------------- |
+| **C**             | Core compiler implementation |
+| **Flex**          | Lexical analysis             |
+| **Bison**         | LALR parsing                 |
+| **GCC**           | C compilation                |
+| **Make**          | Build automation             |
+| **Kotlin syntax** | Input language               |
 
 ---
 
-## Building
+## 📦 Requirements
 
-**Requirements:** `gcc`, `bison`, `flex`, `make`
+A Unix/Linux-style development environment is recommended.
+
+You will need:
+
+```text
+gcc
+make
+flex
+bison
+```
+
+On Ubuntu/Debian:
 
 ```bash
-make              # build the k0 binary
-make clean        # remove all generated files and .ic output files
+sudo apt update
+sudo apt install gcc make flex bison
 ```
 
-The Makefile compiles each `.c` file to a separate `.o` with `-Wall -g`, then links:
-
-```
-bison -d k0gram.y          → k0gram.tab.c, k0gram.tab.h
-flex k0lex.l               → lex.yy.c
-gcc -Wall -g -c k0gram.tab.c
-gcc -Wall -g -c lex.yy.c
-gcc -Wall -g -c asi.c
-gcc -Wall -g -c tree.c
-gcc -Wall -g -c symtab.c
-gcc -Wall -g -c symscan.c
-gcc -Wall -g -c type.c
-gcc -Wall -g -c typecheck.c
-gcc -Wall -g -c tac.c
-gcc -Wall -g -c codegen.c
-gcc -Wall -g *.o -o k0
-```
-
-To inspect grammar conflicts (should always report none):
-```bash
-bison -d k0gram.y 2>&1
-bison -d k0gram.y -Wcounterexamples 2>&1
-```
-
-**Expected output:** zero errors. Two harmless warnings from Flex-generated `lex.yy.c` about unused `input` and `yyunput` functions — these are internal to Flex and cannot be suppressed without modifying generated code.
-
----
-
-## Usage
+On macOS with Homebrew:
 
 ```bash
-./k0 <file.kt>                  # parse, analyze, generate foo.ic
-./k0 -tree <file.kt>            # also print parse tree + LEAF lines
-./k0 -symtab <file.kt>          # also print symbol tables
-./k0 -tree -symtab <file.kt>    # both
-./k0 <file.kt> > out.txt 2>&1   # capture all output
-./k0 <file.kt> 2>/dev/null       # suppress error messages, show only stdout
+brew install flex bison
 ```
 
-### Exit codes
+Depending on your macOS configuration, Homebrew's versions of Flex/Bison may need to be added to your PATH.
 
-| Code | Meaning |
-|------|---------|
-| 0 | No errors — `.ic` file written |
-| 1 | Cannot open file |
-| 2 | Syntax error |
-| 3 | Semantic error (undeclared, type mismatch, mutability, nullability, etc.) |
+---
 
-### Output files
+## 🔨 Building the Compiler
 
-On success, the compiler writes `<basename>.ic` to the **current working directory** regardless of where the input file lives:
+Navigate to the final compiler directory:
 
 ```bash
-./k0 /some/path/to/foo.kt    # writes ./foo.ic, not /some/path/to/foo.ic
+cd hw6
 ```
 
-Stdout prints the filename on open and `No errors` on success. All error messages go to stderr.
-
----
-
-## Grammar Design
-
-### Conflict Resolution
-
-| Fix | Conflicts removed | What changed |
-|-----|-------------------|--------------|
-| 1 | ~30 S/R on expression LHS | Changed `expression: expression = expression` to `expression: disjunction = expression` |
-| 2 | ~20 R/R on if/when | Removed from `primary_expr`; added to `statement` and `control_structure_body` |
-| 3 | ~20 S/R in when entries | Made SEMI required after `when_entry` body (ASI always provides it) |
-| 4 | 20 R/R + useless rule | Removed explicit `ELSE if_expression` — covered by `ELSE control_structure_body` |
-| 5 | 3 S/R in do-while | Changed to `DO block WHILE \| DO SEMI WHILE` |
-| 6 | 1 S/R in value_argument | Removed named-argument form — already covered by assignment expression |
-| 7 | 1 S/R on LANGLE after AS | Split `type` into bare `type` (used only in `as_expr`) and generic-capable `full_type` (used in all `:` contexts) |
-
-### Expression Tower (lowest → highest precedence)
-
-```
-expression          =  +=  -=  *=  /=  %=    (right-assoc, LHS must be disjunction)
-disjunction         ||
-conjunction         &&
-equality_expr       ==  !=  ===  !==
-comparison_expr     <  >  <=  >=
-infix_operation     in
-elvis_expr          ?:
-range_expr          ..  ..<
-additive_expr       +  -
-multiplicative_expr *  /  %
-as_expr             as                        (uses bare `type`)
-prefix_expr         !  -  +  ++  --           (right-assoc unary)
-postfix_expr        ++  --  .  ?.  ::  []  () (highest)
-primary_expr        literals, IDENT, (expr), [], if, when
-```
-
-### Type System Split
-
-To avoid an LALR(1) ambiguity where `IDENT < T >` after `as` could be either a generic bracket or a comparison operator, `type` is split into two nonterminals:
-
-```
-type      — bare only (IDENT, IDENT?)             used in: as_expr AS type
-full_type — generic-capable                        used in: all COLON contexts
-
-full_type:
-    IDENT
-    IDENT QUEST                           e.g.  Int?
-    IDENT LANGLE type_args RANGLE         e.g.  Array<Int>
-    IDENT LANGLE type_args RANGLE QUEST   e.g.  Array<Int>?
-
-type_args:
-    full_type
-    type_args COMMA full_type             e.g.  Map<String, Int>
-```
-
----
-
-## Automatic Semicolon Insertion
-
-`asi.c` wraps `flex_yylex()` and implements Kotlin's newline-as-semicolon rule. A SEMI is injected after a NEWLINE when the preceding token is any of:
-
-```
-IDENT, all literals (INT, LONG, REAL, DOUBLE, BOOL, CHAR, STRING, NULL),
-RETURN, BREAK, CONTINUE, INCR, DECR, RPAREN, RSQUARE, RCURL
-```
-
-SEMI is suppressed before `{` (LCURL always swallows preceding SEMI) and when `RCURL` is immediately followed by `WHILE` (the do-while special case).
-
----
-
-## Symbol Tables
-
-Each scope gets a separate hash-table-based symbol table (`SYM_NBUCKETS = 64` buckets, chained with linked lists). Three scope levels:
-
-- **Predefined** — stdlib (`println`, `print`, `readln`, `abs`, `max`, `min`, `pow`, `cos`, `sin`, `tan`) and type names (`Int`, `String`, `Boolean`, etc.)
-- **Global** — top-level function names and `const val` declarations; entries assigned `R_GLOBAL` offsets
-- **Per-function local** — parameters, `val`/`var`/`const val` locals, for-loop iterators; entries assigned `R_LOCAL` offsets
-
-Each `sym_entry` stores:
-
-| Field | Type | Purpose |
-|-------|------|---------|
-| `name` | `char *` | symbol string |
-| `type` | `typeptr` | full type information |
-| `is_const` | `int` | 1 if `const val` |
-| `is_mutable` | `int` | 1 if `var` |
-| `lineno` | `int` | declaration line |
-| `filename` | `char *` | declaration file |
-| `place` | `struct addr` | memory address (region + offset) for codegen |
-
----
-
-## Type System
-
-`type.h` defines `struct typeinfo` with `basetype`, `nullable` flag, and a union for function/array subtypes.
-
-| Constant | K0 type(s) |
-|----------|-----------|
-| `INT_TYPE` | Int, Long, Short, Byte |
-| `FLOAT_TYPE` | Double, Float |
-| `BOOL_TYPE` | Boolean |
-| `CHAR_TYPE` | Char |
-| `STRING_TYPE` | String |
-| `ARRAY_TYPE` | Array\<T\>, List, Map, Set |
-| `FUNC_TYPE` | function declarations |
-| `ANY_TYPE` | Any, unknown |
-| `NULL_TYPE` | `null` literal |
-| `NONE_TYPE` | unresolved / void / Unit |
-
-Scalar types use singleton `typeptr` instances (e.g. `integer_typeptr`). `typename_to_typeptr()` maps K0 type name strings from the parse tree to the correct singleton. `val x = null` with no annotation is stored as nullable `ANY_TYPE`.
-
----
-
-## Semantic Analysis
-
-Three passes run in sequence inside `main()` after a successful parse:
-
-**Pass 1 — `buildsyms()`** populates symbol tables by walking the parse tree. Explicit type annotations are extracted from `optional_type_annotation` / `full_type` subtrees. Type is inferred from literal initializers when no annotation is present (`val x = 5` → `INT_TYPE`). Function types are built with `alcfunctype(local_scope, return_type)`.
-
-**Pass 2 — `checksyms()`** walks the tree a second time. Import paths, type annotation nodes, declaration name positions, and member names after `.`/`?.`/`::` are skipped to avoid false positives. Every other `IDENT` leaf is looked up via `lookupsym_chain()` and annotated with `t->type`.
-
-**Pass 3 — `typecheck()`** enforces type rules:
-
-- Arithmetic operands must be numeric (`INT_TYPE` or `FLOAT_TYPE`)
-- `&&`, `||`, `!` operands must be `BOOL_TYPE`
-- `if` / `while` conditions must be `BOOL_TYPE`
-- Assignment to `val` or `const val` is an error
-- Type mismatches in declarations and assignments are errors
-- `null` cannot be assigned to a non-nullable declared type
-
----
-
-## Intermediate Code Generation
-
-Pass 4 is implemented in `codegen.c`. It walks the parse tree recursively, building a singly-linked list of `struct instr` nodes and setting `t->place` (a `struct addr`) on every expression subtree.
-
-### Memory regions
-
-| Region constant | Description |
-|----------------|-------------|
-| `R_LOCAL` | Stack frame locals, params, temporaries (offset from base pointer) |
-| `R_GLOBAL` | Global variables (offset from global data area) |
-| `R_CONST` | Immediate integer/boolean value (stored in offset field) |
-| `R_STRING` | Offset into the `.string` region |
-| `R_NAME` | Symbolic name (used for `call` targets) |
-| `R_NONE` | Unused / void address |
-
-All values are **8 bytes**. `assign_offsets(scope, region)` walks the hash table and assigns sequential 8-byte offsets. Temporaries are allocated by `new_temp()` starting just past the last named local (`frame_base = nEntries * 8`).
-
-### Output file format
-
-```
-.string  <total-bytes>
-    <string-content>\000        ← NUL-terminated; non-printables as \ooo octal
-.data
-    <name>  8                   ← global variable, 8 bytes each
-.code
-<funcname>:                     ← procedure label (from D_PROC pseudo-instruction)
-    addr  loc:0,string:0        ← load address of string constant into local
-    add   loc:8,const:10,const:2
-    parm  loc:8                 ← push argument (right to left)
-    parm  loc:0
-    call  printf,2,loc:16       ← call, nargs, result location
-    return  const:0
-```
-
-### println translation
-
-K0's `println(expr)` is lowered to `printf`:
-
-- `println(numericExpr)` — inject `%d\n` format string into `.string`, emit `addr` to load it, push value arg, push format arg, `call printf,2`
-- `println("literal")` — string arg is already an address; push it directly, `call printf,1`
-
-### Control flow
-
-| K0 construct | TAC pattern |
-|---|---|
-| `if (c) T else E` | `bnif lab_else,cond` → T body → `goto lab_end` → `lab_else:` → E body → `lab_end:` |
-| `while (c) B` | `lab_top:` → `bnif lab_end,cond` → B body → `goto lab_top` → `lab_end:` |
-| `for (i in 0..10) B` | `asn iter,start` → `lab_top:` → B body → `goto lab_top` → `lab_end:` |
-| `do B while (c)` | `lab_top:` → B body → cond code → `bif lab_top,cond` |
-
----
-
-## Token Reference
-
-### Keywords
-```
-FUN  VAL  VAR  IF  ELSE  WHILE  FOR  RETURN  BREAK  CONTINUE
-WHEN  IN  DO  IMPORT  CONST  AS
-```
-
-### Literals
-```
-INTEGERLITERAL   LONGLITERAL   REALLITERAL   DOUBLELITERAL
-BOOLEANLITERAL   CHARACTERLITERAL   STRINGLITERAL   NULLLITERAL
-```
-
-### Operators
-```
-=  +=  -=  *=  /=  %=        assignment
-+  -  *  /  %                 arithmetic
-++  --                         increment/decrement
-==  !=  <  >  <=  >=           comparison
-===  !==                       referential equality
-&&  ||  !                      logical
-?.  ?:  ?                      null-safety
-..  ..<                        range / range-until
-->  ::                         arrow / double-colon
-```
-
----
-
-## Known Limitations
-
-| Feature | Status |
-|---------|--------|
-| `Array<Int>(5)` constructor call in expressions | Not supported — LALR(1) ambiguity with comparisons |
-| Lambda / trailing lambdas `{ x -> ... }` | Not supported |
-| String interpolation `"Hello $name"` | Treated as opaque `STRINGLITERAL` — `$name` not expanded at codegen |
-| Named arguments `foo(x = 1)` | Removed — duplicates assignment expression |
-| Classes / objects | Not in K0 spec |
-| Unsigned integer literals | Lexer reports error |
-| `.length` / member access result | Receiver evaluated; member result opaque |
-| `arrayOf(...)` / collection literal codegen | Suppressed — no heap allocation in TAC |
-| Scientific notation `1e10` | Lexer reports error |
-| Nested `/* */` comments | Not supported |
-
----
-
-## Example Output
-
-### Intermediate code for the spec example
-
-```kotlin
-fun main() { println(10+2); }
-```
-
-```
-.string 8
-    %d\012\000
-.code
-main:
-    addr    loc:0,string:0
-    add     loc:8,const:10,const:2
-    parm    loc:8
-    parm    loc:0
-    call    printf,2,loc:16
-    return  const:0
-```
-
-### Semantic error examples
+Build with:
 
 ```bash
-$ ./k0 err_immut.kt 2>&1
-err_immut.kt
-err_immut.kt:3: error: assignment to immutable variable 'x' (declared as val)
+make
+```
 
-$ ./k0 err_null.kt 2>&1
-err_null.kt
-err_null.kt:2: error: type mismatch in declaration of 'x': expected int, got null
-err_null.kt:2: error: null cannot be assigned to non-nullable 'x'
+The build process generates the Bison and Flex source files and compiles the project into:
 
-$ ./k0 err_arith.kt 2>&1
+```text
+k0
+```
+
+To remove generated files and rebuild:
+
+```bash
+make clean
+make
+```
+
+---
+
+## ▶️ Usage
+
+The compiler accepts one or more `.kt` source files.
+
+Basic usage:
+
+```bash
+./k0 <file.kt>
+```
+
+For example:
+
+```bash
+./k0 test_cases/hello.kt
+```
+
+A valid program completes semantic analysis and generates an intermediate-code file.
+
+The general command syntax is:
+
+```bash
+./k0 [-tree] [-symtab] <file.kt>
+```
+
+---
+
+## 🌳 Print the Parse Tree
+
+Use:
+
+```bash
+./k0 -tree test_cases/hello.kt
+```
+
+to print the generated parse tree.
+
+---
+
+## 📖 Print Symbol Tables
+
+Use:
+
+```bash
+./k0 -symtab test_cases/valid.kt
+```
+
+to display symbol-table information after successful semantic analysis.
+
+---
+
+## 📄 Intermediate-Code Output
+
+When compilation succeeds, the compiler calls the code-generation pass and creates an `.ic` output file corresponding to the input program.
+
+For example:
+
+```bash
+./k0 test_cases/hello.kt
+```
+
+produces intermediate code for the successfully compiled program.
+
+The generated representation contains instructions used by the compiler's TAC system as well as information such as string constants and temporary storage.
+
+---
+
+## 🧪 Testing
+
+Several test programs are included under:
+
+```text
+hw6/test_cases/
+```
+
+### Valid Programs
+
+```text
+hello.kt
+valid.kt
+Test_full_v2.kt
+```
+
+These exercise supported K0 language features and successful compilation paths.
+
+### Error Tests
+
+The repository also contains targeted semantic-error tests:
+
+```text
 err_arith.kt
-err_arith.kt:4: error: non-numeric left operand (bool) in arithmetic
+err_immut.kt
+err_logical.kt
+err_not.kt
+err_null.kt
+err_redecl.kt
+err_type_decl.kt
+errors.kt
 ```
 
----
+These test cases verify that the compiler correctly identifies invalid source programs.
 
-## Running the Tests
+For example:
 
 ```bash
-# spec example
-echo 'fun main() { println(10+2); }' > /tmp/foo.kt
-./k0 /tmp/foo.kt && cat foo.ic
-
-# full language coverage (38 functions)
-./k0 test_cases/Test_full_v2.kt
-cat Test_full_v2.ic
-
-# generic type coverage
-# ./k0 Test_generics.kt > out_generics.txt 2>&1
-
-# valid programs — all should exit 0
-./k0 test_cases/hello.kt;  echo "exit: $?"
-./k0 test_cases/valid.kt;  echo "exit: $?"
-
-# error cases — all should exit 3
-./k0 test_cases/errors.kt 2>&1;        echo "exit: $?"
-./k0 test_cases/err_immut.kt 2>&1;     echo "exit: $?"
-./k0 test_cases/err_type_decl.kt 2>&1; echo "exit: $?"
-./k0 test_cases/err_null.kt 2>&1;      echo "exit: $?"
-./k0 test_cases/err_arith.kt 2>&1;     echo "exit: $?"
-./k0 test_cases/err_logical.kt 2>&1;   echo "exit: $?"
-./k0 test_cases/err_not.kt 2>&1;       echo "exit: $?"
-./k0 test_cases/err_redecl.kt 2>&1;    echo "exit: $?"
+./k0 test_cases/err_immut.kt
 ```
+
+can be used to test immutable-variable assignment detection.
 
 ---
 
-*CSE 423 Compilers — New Mexico Institute of Mining and Technology*
+## 🚦 Compiler Exit Codes
+
+The compiler distinguishes between several compilation outcomes.
+
+Based on the final compiler driver:
+
+```text
+0 → Successful compilation
+1 → Input file could not be opened
+2 → Parsing/syntax failure
+3 → Semantic/type-checking failure
+```
+
+This makes the compiler easier to use from shell scripts or automated tests.
+
+---
+
+## 🔄 Compiler Passes
+
+The final implementation processes a successful source file roughly as follows:
+
+```text
+yyparse()
+   │
+   ▼
+Parse Tree
+   │
+   ▼
+buildsyms()
+   │
+   ▼
+Symbol Table Construction
+   │
+   ▼
+checksyms()
+   │
+   ▼
+Name / Semantic Resolution
+   │
+   ▼
+typecheck()
+   │
+   ▼
+Semantic Validation
+   │
+   ├──── errors ────► stop
+   │
+   ▼
+codegen()
+   │
+   ▼
+Three-Address Code
+   │
+   ▼
+output_ic()
+   │
+   ▼
+.ic File
+```
+
+This structure reflects the traditional organization of a compiler frontend.
+
+---
+
+## 🎯 What This Project Demonstrates
+
+This project explores several fundamental compiler-design concepts:
+
+* Lexical analysis
+* Regular expressions and tokenization
+* Context-free grammars
+* LALR parsing
+* Shift/reduce ambiguity
+* Parse-tree construction
+* Automatic semicolon insertion
+* Scope management
+* Hash-based symbol tables
+* Identifier resolution
+* Static type systems
+* Type inference
+* Nullability
+* Semantic error detection
+* Intermediate representations
+* Temporary variables
+* Three-address code
+* Compiler pipeline design
+
+Rather than relying on an existing compiler framework, the major compiler stages are implemented directly in C.
+
+---
+
+## ⚠️ Limitations
+
+K0 is intentionally a **subset of Kotlin**, not a complete implementation of the Kotlin language.
+
+Some Kotlin language features are unsupported or only partially implemented.
+
+The project primarily focuses on the compiler frontend and intermediate representation rather than producing native machine code or JVM bytecode.
+
+Other limitations include:
+
+* Partial Kotlin standard-library support
+* No JVM bytecode generation
+* No native executable generation
+* Limited type inference compared with Kotlin
+* Limited generic-type semantics
+* Partial null-safety semantics
+* Partial function and expression semantics
+* Intermediate code is primarily intended for compiler-course experimentation
+
+---
+
+## 🔮 Possible Future Improvements
+
+The compiler could be extended with:
+
+* x86-64 code generation
+* LLVM IR generation
+* JVM bytecode generation
+* Additional Kotlin syntax
+* Improved generic-type checking
+* Function overload resolution
+* Better type inference
+* More complete nullable-type analysis
+* Constant folding
+* Dead-code elimination
+* Common-subexpression elimination
+* Control-flow graphs
+* Data-flow analysis
+* Register allocation
+* Additional optimization passes
+* Automated regression testing
+
+A natural next step would be translating the existing three-address representation into **LLVM IR** or another executable backend.
+
+---
+
+## 🎓 Academic Context
+
+This repository was developed for:
+
+**CSE 423 — Compilers**
+
+The labs and homework directories document the incremental development of the compiler, from early lexical-analysis exercises through parsing, semantic analysis, type checking, and intermediate-code generation.
+
+The repository is preserved as both an academic project and a demonstration of compiler implementation concepts.
+
+---
+
+## 📄 Disclaimer
+
+This compiler was developed for educational purposes and implements only a subset of Kotlin.
+
+It should not be considered a replacement for the official Kotlin compiler. Its purpose is to demonstrate compiler architecture and implementation techniques, including lexical analysis, parsing, semantic analysis, static type checking, and intermediate-code generation.
